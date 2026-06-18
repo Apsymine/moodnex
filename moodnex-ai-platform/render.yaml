@@ -1,0 +1,34 @@
+services:
+  - type: web
+    name: moodnex-api
+    runtime: docker
+    rootDir: backend
+    plan: starter
+    healthCheckPath: /api/v1/health
+    envVars:
+      - key: ENVIRONMENT
+        value: production
+      - key: API_V1_STR
+        value: /api/v1
+      - key: PROJECT_NAME
+        value: Moodnex AI Marketing API
+      - key: FRONTEND_URL
+        value: https://app.moodnex.ma
+      - key: BACKEND_CORS_ORIGINS
+        value: https://app.moodnex.ma
+      - key: GOOGLE_REDIRECT_URI
+        value: https://api.moodnex.ma/api/v1/integrations/google/callback
+      - key: META_REDIRECT_URI
+        value: https://api.moodnex.ma/api/v1/integrations/meta/callback
+      - key: META_GRAPH_API_VERSION
+        value: v25.0
+      - key: GOOGLE_ADS_API_VERSION
+        value: v24
+      - key: DATABASE_URL
+        fromDatabase:
+          name: moodnex-postgres
+          property: connectionString
+
+databases:
+  - name: moodnex-postgres
+    plan: starter

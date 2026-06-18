@@ -1,0 +1,27 @@
+import uuid
+from datetime import datetime
+
+from sqlalchemy import Column, Date, DateTime, ForeignKey, Integer, Numeric, func
+from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.orm import relationship
+
+from app.db.base import Base
+
+
+class LocalMetric(Base):
+    __tablename__ = "local_metrics"
+
+    id = Column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    tenant_id = Column(UUID(as_uuid=True), ForeignKey("tenants.id"), nullable=False, index=True)
+    location_id = Column(UUID(as_uuid=True), ForeignKey("locations.id"), nullable=False, index=True)
+    date = Column(Date, nullable=False, index=True)
+    views = Column(Integer, nullable=False, default=0, server_default="0")
+    calls = Column(Integer, nullable=False, default=0, server_default="0")
+    website_clicks = Column(Integer, nullable=False, default=0, server_default="0")
+    directions = Column(Integer, nullable=False, default=0, server_default="0")
+    reviews_count = Column(Integer, nullable=False, default=0, server_default="0")
+    average_rating = Column(Numeric, nullable=True)
+    created_at = Column(DateTime, nullable=False, default=datetime.utcnow, server_default=func.now())
+
+    tenant = relationship("Tenant", back_populates="local_metrics")
+    location = relationship("Location", back_populates="local_metrics")
