@@ -84,11 +84,8 @@ function isGoogleAdsTopic(value: unknown) {
     "campaign",
     "campaigns",
     "spend",
-    "cpa",
-    "roas",
     "budget",
-    "retargeting",
-    "ads"
+    "retargeting"
   ].some((keyword) => text.includes(keyword));
 }
 
@@ -114,7 +111,14 @@ function isSearchConsoleInsight(insight: Insight) {
 }
 
 function isGoogleAdsInsight(insight: Insight) {
-  return [insight.title, insight.description, insight.recommendation, insight.category, insight.generated_by].some(isGoogleAdsTopic);
+  const category = String(insight.category ?? "").toLowerCase();
+  const generatedBy = String(insight.generated_by ?? "").toLowerCase();
+  return (
+    category.includes("google_ads") ||
+    category.includes("paid_media") ||
+    generatedBy.includes("google_ads") ||
+    [insight.title, insight.description, insight.recommendation].some(isGoogleAdsTopic)
+  );
 }
 
 function isSearchConsoleRecommendation(recommendation: Record<string, unknown>) {

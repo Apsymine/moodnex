@@ -624,6 +624,20 @@ def _generate_technical_page_insights(
                 "channel": segment["channel"],
                 "title_bucket": segment["title_bucket"],
             }
+    for row in current_search:
+        page_url = _clean_text(row.get("page"))
+        path = urllib.parse.urlparse(page_url).path if page_url else ""
+        if not path or path in pages:
+            continue
+        pages[path] = {
+            "path": path,
+            "title": "Search Console landing page",
+            "sessions": ZERO,
+            "pageviews": ZERO,
+            "category": _content_category(path, row.get("query")),
+            "channel": "Organic Search",
+            "title_bucket": "title_missing",
+        }
 
     selected_pages = sorted(pages.values(), key=lambda item: item.get("sessions", ZERO), reverse=True)[:TECHNICAL_PAGE_LIMIT]
     insights: list[dict[str, Any]] = []
@@ -668,6 +682,42 @@ def _generate_technical_page_insights(
             )
         )
     return insights
+
+
+def _generate_search_opportunity_insights(
+    location: Location,
+    current_search_segments: dict[str, dict[str, Any]],
+) -> list[dict[str, Any]]:
+    insights: list[dict[str, Any]] = []
+    for category, segment in current_search_segments.items():
+        if segment["impressions"] < Decimal("1000"):
+            continue
+        ctr = _ratio(segment["clicks"], segment["impressions"])
+        avg_position = _ratio(segment["position_weight"], segment["impressions"])
+        if ctr >= Decimal("0.04") and avg_position <= Decimal("5"):
+            continue
+        top_queries = _top_items(segment["queries"], "impressions", "query")
+        top_pages = _top_items(segment["pages"], "impressions", "page", limit=2)
+        priority = "high" if segment["impressions"] >= Decimal("10000") and (ctr < Decimal("0.025") or avg_position > Decimal("8")) else "medium"
+        insights.append(
+            _insight(
+                title=f"SEO growth opportunity in {category}",
+                description=(
+                    f"{category} has {_int_decimal(segment['impressions'])} impressions and {_int_decimal(segment['clicks'])} clicks "
+                    f"with CTR {_pct(ctr)} and average position {avg_position:.1f}. Queries: {top_queries}. Pages: {top_pages}."
+                ),
+                recommendation=(
+                    "Action: prioriser les requetes a fortes impressions, reecrire title/meta sur les 2 pages principales, "
+                    "ajouter un bloc reponse clair au-dessus de la ligne de flottaison, renforcer le maillage interne depuis les articles proches, "
+                    "puis suivre CTR et position dans 72h. Si la position reste entre 6 et 20 apres correction on-page, planifier backlinks thematiques."
+                ),
+                priority=priority,
+                category=f"seo_opportunity_{category}",
+                location_id=location.id,
+                generated_by="search_console_opportunity",
+            )
+        )
+    return sorted(insights, key=lambda item: item["priority"] != "high")[:6]
 
 
 def _generate_operational_google_insights(
@@ -821,6 +871,7 @@ def _generate_operational_google_insights(
             )
         )
 
+    insights.extend(_generate_search_opportunity_insights(location, current_search_segments))
     insights.extend(_generate_technical_page_insights(location, current_segments, current_search))
     return sorted(insights, key=lambda item: (item["priority"] != "high", item["title"]))[:12]
 
