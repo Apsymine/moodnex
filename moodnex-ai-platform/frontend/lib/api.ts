@@ -430,6 +430,13 @@ export function generateInsights() {
   });
 }
 
+export function generateGoogleSearchInsights(locationId?: string) {
+  return request<{ generated_count: number; insights: Insight[] }>("/insights/generate", {
+    method: "POST",
+    body: JSON.stringify({ location_id: locationId ?? null, use_ai: false })
+  });
+}
+
 export function updateInsightStatus(insightId: string, status: InsightStatus) {
   return request<Insight>(`/insights/${insightId}/status`, {
     method: "PATCH",

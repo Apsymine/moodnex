@@ -9,6 +9,7 @@ import {
   StrategicAnalysis,
   fetchInsights,
   fetchStrategicAnalysis,
+  generateGoogleSearchInsights,
   updateInsightStatus
 } from "@/lib/api";
 
@@ -200,8 +201,10 @@ export default function InsightsPage() {
   const [insights, setInsights] = useState<Insight[]>([]);
   const [analysis, setAnalysis] = useState<StrategicAnalysis | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [isGenerating, setIsGenerating] = useState(false);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [error, setError] = useState("");
+  const [success, setSuccess] = useState("");
 
   useEffect(() => {
     Promise.all([fetchStrategicAnalysis(), fetchInsights()])
@@ -224,6 +227,24 @@ export default function InsightsPage() {
       setError("Unable to update insight status.");
     } finally {
       setUpdatingId(null);
+    }
+  }
+
+  async function handleGenerateInsights() {
+    setIsGenerating(true);
+    setError("");
+    setSuccess("");
+
+    try {
+      const response = await generateGoogleSearchInsights();
+      const [analysisData, insightsData] = await Promise.all([fetchStrategicAnalysis(), fetchInsights()]);
+      setAnalysis(analysisData);
+      setInsights(insightsData);
+      setSuccess(`${response.generated_count} GA4 + Search Console operational insights generated.`);
+    } catch {
+      setError("Unable to generate GA4 + Search Console insights. Check that Google Analytics and Search Console are connected.");
+    } finally {
+      setIsGenerating(false);
     }
   }
 
@@ -253,11 +274,15 @@ export default function InsightsPage() {
         <div>
           <p className="eyebrow">AI recommendations</p>
           <h1>Insights</h1>
-          <p>Prioritized opportunities generated from local marketing performance.</p>
+          <p>Prioritized GA4 and Search Console opportunities ready for channel optimization.</p>
         </div>
+        <button className="primary-button" disabled={isGenerating} type="button" onClick={handleGenerateInsights}>
+          {isGenerating ? "Generating..." : "Generate GA4 + Search Console Insights"}
+        </button>
       </div>
 
       {error ? <div className="alert">{error}</div> : null}
+      {success ? <div className="success-alert">{success}</div> : null}
 
       {isLoading ? (
         <section className="loading-card">Loading strategic analysis...</section>
