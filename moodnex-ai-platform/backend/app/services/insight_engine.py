@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import json
+import urllib.parse
+import urllib.request
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
+from html.parser import HTMLParser
 from typing import Any, Optional
 from uuid import UUID
 
@@ -28,6 +31,7 @@ ZERO = Decimal("0")
 INSIGHT_WINDOW_DAYS = 28
 MIN_SEGMENT_SESSIONS = Decimal("20")
 MIN_SEARCH_IMPRESSIONS = Decimal("100")
+TECHNICAL_PAGE_LIMIT = 6
 
 CATEGORY_KEYWORDS = {
     "economie": ["economie", "eco", "business", "finance", "marche", "bourse", "emploi", "inflation", "budget"],
@@ -36,6 +40,46 @@ CATEGORY_KEYWORDS = {
     "societe": ["societe", "social", "education", "sante", "justice", "faits-divers"],
     "culture": ["culture", "cinema", "musique", "livre", "festival"],
     "technologie": ["tech", "technologie", "digital", "ia", "startup", "internet"],
+}
+
+CHANNEL_RULES = {
+    "direct": {
+        "label": "Direct",
+        "drop_threshold": Decimal("-0.15"),
+        "category_prefix": "direct",
+        "recommendation": (
+            "Action Direct: verifier les changements de homepage/navigation/newsletter, comparer les jours de publication, "
+            "mettre en avant 3 contenus d'entree dans le header ou les blocs les plus visibles, et ajouter un tracking UTM "
+            "sur newsletters, push et liens partages pour reduire le trafic direct non attribue."
+        ),
+    },
+    "organic social": {
+        "label": "Organic Social",
+        "drop_threshold": Decimal("-0.15"),
+        "category_prefix": "social",
+        "recommendation": (
+            "Action Social: identifier les posts qui envoyaient le plus de sessions, republier les angles gagnants avec un hook plus direct, "
+            "adapter les titres pour mobile, ajouter une image sociale specifique, et programmer 3 relances sur les pages qui gardent un bon engagement."
+        ),
+    },
+    "paid social": {
+        "label": "Paid Social",
+        "drop_threshold": Decimal("-0.15"),
+        "category_prefix": "social",
+        "recommendation": (
+            "Action Paid Social: verifier fatigue creative, ciblage et landing page. Relancer les pages avec engagement superieur a la moyenne "
+            "et exclure temporairement les contenus dont la duree moyenne chute en meme temps que les sessions."
+        ),
+    },
+    "social": {
+        "label": "Social",
+        "drop_threshold": Decimal("-0.15"),
+        "category_prefix": "social",
+        "recommendation": (
+            "Action Social: separer les sources social par UTM, reprendre les contenus a fort engagement, tester 2 hooks alternatifs, "
+            "et ajouter des liens internes vers les articles du meme cluster pour transformer le trafic social en profondeur de lecture."
+        ),
+    },
 }
 
 
@@ -97,6 +141,142 @@ def _title_bucket(title: Any) -> str:
 
 def _sum_rows(rows: list[dict[str, Any]], metric: str) -> Decimal:
     return sum((_decimal(row.get(metric)) for row in rows), ZERO)
+
+
+class _SeoHTMLParser(HTMLParser):
+    def __init__(self) -> None:
+        super().__init__()
+        self.title = ""
+        self._in_title = False
+        self.meta_description = ""
+        self.meta_robots = ""
+        self.canonical = ""
+        self.hreflangs: list[str] = []
+        self.h1_count = 0
+        self.internal_links = 0
+        self.external_links = 0
+        self.word_count = 0
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, Optional[str]]]) -> None:
+        attrs_dict = {name.lower(): value or "" for name, value in attrs}
+        tag_name = tag.lower()
+        if tag_name == "title":
+            self._in_title = True
+        if tag_name == "meta":
+            name = attrs_dict.get("name", "").lower()
+            if name == "description":
+                self.meta_description = attrs_dict.get("content", "")
+            if name == "robots":
+                self.meta_robots = attrs_dict.get("content", "")
+        if tag_name == "link":
+            rel = attrs_dict.get("rel", "").lower()
+            if rel == "canonical":
+                self.canonical = attrs_dict.get("href", "")
+            if rel == "alternate" and attrs_dict.get("hreflang"):
+                self.hreflangs.append(attrs_dict["hreflang"])
+        if tag_name == "h1":
+            self.h1_count += 1
+        if tag_name == "a":
+            href = attrs_dict.get("href", "")
+            if href.startswith(("http://", "https://")):
+                self.external_links += 1
+            elif href and not href.startswith(("#", "mailto:", "tel:", "javascript:")):
+                self.internal_links += 1
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag.lower() == "title":
+            self._in_title = False
+
+    def handle_data(self, data: str) -> None:
+        text = data.strip()
+        if not text:
+            return
+        if self._in_title:
+            self.title += text
+        self.word_count += len(text.split())
+
+
+def _absolute_page_url(location: Location, page_path: str) -> Optional[str]:
+    if page_path.startswith(("http://", "https://")):
+        return page_path
+    if not location.website:
+        return None
+    base_url = location.website if location.website.startswith(("http://", "https://")) else f"https://{location.website}"
+    return urllib.parse.urljoin(base_url.rstrip("/") + "/", page_path.lstrip("/"))
+
+
+def _fetch_technical_profile(url: str) -> dict[str, Any]:
+    request = urllib.request.Request(url, headers={"User-Agent": "MoodnexBot/0.1 (+local-seo-audit)"})
+    with urllib.request.urlopen(request, timeout=10) as response:
+        html = response.read(1_500_000).decode("utf-8", errors="ignore")
+    parser = _SeoHTMLParser()
+    parser.feed(html)
+    return {
+        "url": url,
+        "title": parser.title.strip(),
+        "title_length": len(parser.title.strip()),
+        "meta_description": parser.meta_description.strip(),
+        "meta_description_length": len(parser.meta_description.strip()),
+        "canonical": parser.canonical.strip(),
+        "hreflangs": parser.hreflangs,
+        "h1_count": parser.h1_count,
+        "meta_robots": parser.meta_robots.strip().lower(),
+        "internal_links": parser.internal_links,
+        "external_links": parser.external_links,
+        "word_count": parser.word_count,
+    }
+
+
+def _technical_issues(profile: dict[str, Any]) -> list[str]:
+    issues: list[str] = []
+    title_length = int(profile.get("title_length") or 0)
+    meta_length = int(profile.get("meta_description_length") or 0)
+    if title_length == 0:
+        issues.append("title manquant")
+    elif title_length < 45:
+        issues.append("title trop court pour capter l'intention")
+    elif title_length > 65:
+        issues.append("title probablement tronque")
+    if meta_length == 0:
+        issues.append("meta description manquante")
+    elif meta_length < 110:
+        issues.append("meta description trop courte")
+    elif meta_length > 160:
+        issues.append("meta description probablement tronquee")
+    if not profile.get("canonical"):
+        issues.append("canonical absent")
+    if not profile.get("hreflangs"):
+        issues.append("hreflang absent")
+    if int(profile.get("h1_count") or 0) != 1:
+        issues.append(f"H1 a corriger ({profile.get('h1_count') or 0})")
+    robots = _clean_text(profile.get("meta_robots")).lower()
+    if "noindex" in robots:
+        issues.append("meta robots noindex detecte")
+    if int(profile.get("internal_links") or 0) < 5:
+        issues.append("maillage interne faible")
+    if int(profile.get("word_count") or 0) < 450:
+        issues.append("contenu potentiellement trop court")
+    return issues
+
+
+def _authority_need(search_page: Optional[dict[str, Any]]) -> str:
+    if not search_page:
+        return "Backlinks: donnees insuffisantes, prioriser d'abord title/meta/maillage interne."
+    impressions = _decimal(search_page.get("impressions"))
+    clicks = _decimal(search_page.get("clicks"))
+    ctr = _decimal(search_page.get("ctr"))
+    position = _decimal(search_page.get("position"))
+    if impressions >= Decimal("1000") and Decimal("6") <= position <= Decimal("20") and ctr < Decimal("0.03"):
+        return (
+            "Backlinks: besoin probable d'autorite. La page a de la demande mais reste en positions 6-20 avec CTR faible; "
+            "viser 3-5 liens depuis pages internes fortes puis 1-2 backlinks thematiques."
+        )
+    if impressions >= Decimal("500") and position > Decimal("20"):
+        return (
+            "Backlinks: autorite insuffisante ou intention mal couverte. Corriger contenu/structure puis chercher liens thematiques "
+            "si la position ne remonte pas apres indexation."
+        )
+    return "Backlinks: pas prioritaire avant optimisation on-page et maillage interne."
 
 
 def _date_filters(model, start_date: Optional[date], end_date: Optional[date]):
@@ -387,6 +567,109 @@ def _segment_recommendation(segment: dict[str, Any], search_segment: Optional[di
     )
 
 
+def _channel_key(channel: str) -> Optional[str]:
+    normalized = channel.strip().lower()
+    if normalized in CHANNEL_RULES:
+        return normalized
+    if "social" in normalized:
+        return "social"
+    if normalized == "direct":
+        return "direct"
+    return None
+
+
+def _channel_segment_recommendation(segment: dict[str, Any], change: Decimal) -> str:
+    rule_key = _channel_key(segment["channel"])
+    rule = CHANNEL_RULES.get(rule_key or "", {})
+    top_pages = _top_items(segment["top_pages"], "sessions", "path")
+    title_bucket = segment["title_bucket"].replace("_", " ")
+    base = rule.get("recommendation", "Action: isoler les pages en baisse, verifier distribution, UX et tracking.")
+    return (
+        f"{base} Pages prioritaires: {top_pages}. Segment: categorie {segment['category']}, titres {title_bucket}, "
+        f"baisse sessions {_pct(change)}. Suivi: sessions canal, engagement rate, pages/session et retours visiteurs sur 7 jours."
+    )
+
+
+def _find_search_page(page_path: str, search_rows: list[dict[str, Any]]) -> Optional[dict[str, Any]]:
+    normalized_path = _path_without_query(page_path)
+    candidates = [row for row in search_rows if normalized_path and normalized_path in _path_without_query(row.get("page"))]
+    if not candidates:
+        return None
+    clicks = _sum_rows(candidates, "clicks")
+    impressions = _sum_rows(candidates, "impressions")
+    weighted_position = sum((_decimal(row.get("position")) * _decimal(row.get("impressions")) for row in candidates), ZERO)
+    return {
+        "page": candidates[0].get("page"),
+        "clicks": clicks,
+        "impressions": impressions,
+        "ctr": _ratio(clicks, impressions),
+        "position": _ratio(weighted_position, impressions),
+    }
+
+
+def _generate_technical_page_insights(
+    location: Location,
+    current_segments: dict[tuple[str, str, str], dict[str, Any]],
+    current_search: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    pages: dict[str, dict[str, Any]] = {}
+    for segment in current_segments.values():
+        for page in segment["top_pages"]:
+            path = _clean_text(page.get("path"))
+            if not path or path in pages:
+                continue
+            pages[path] = {
+                **page,
+                "category": segment["category"],
+                "channel": segment["channel"],
+                "title_bucket": segment["title_bucket"],
+            }
+
+    selected_pages = sorted(pages.values(), key=lambda item: item.get("sessions", ZERO), reverse=True)[:TECHNICAL_PAGE_LIMIT]
+    insights: list[dict[str, Any]] = []
+    for page in selected_pages:
+        url = _absolute_page_url(location, page["path"])
+        if not url:
+            continue
+        try:
+            profile = _fetch_technical_profile(url)
+        except Exception:
+            continue
+        issues = _technical_issues(profile)
+        search_page = _find_search_page(page["path"], current_search)
+        authority = _authority_need(search_page)
+        if not issues and "pas prioritaire" in authority:
+            continue
+
+        search_context = ""
+        if search_page:
+            search_context = (
+                f" Search Console page-level: {_int_decimal(search_page['clicks'])} clicks, "
+                f"{_int_decimal(search_page['impressions'])} impressions, CTR {_pct(search_page['ctr'])}, "
+                f"position {search_page['position']:.1f}."
+            )
+        insights.append(
+            _insight(
+                title=f"Technical SEO checks needed on {page['path']}",
+                description=(
+                    f"Page prioritaire detectee via {page['channel']} / {page['category']} avec "
+                    f"{_int_decimal(_decimal(page.get('sessions')))} sessions. Issues: {', '.join(issues) if issues else 'aucun blocage majeur on-page'}."
+                    f"{search_context}"
+                ),
+                recommendation=(
+                    f"Checklist page: corriger {', '.join(issues[:5]) if issues else 'les optimisations mineures'}, "
+                    "valider title/meta/canonical/hreflang/H1 apres publication, renforcer le maillage depuis 3 pages proches, "
+                    f"puis re-soumettre la page dans Search Console. {authority}"
+                ),
+                priority="high" if any("noindex" in issue or "canonical" in issue or "hreflang" in issue for issue in issues) else "medium",
+                category=f"technical_seo_{page['category']}",
+                location_id=location.id,
+                generated_by="technical_seo_local_audit",
+            )
+        )
+    return insights
+
+
 def _generate_operational_google_insights(
     db: Session,
     tenant_id: UUID,
@@ -439,13 +722,15 @@ def _generate_operational_google_insights(
     insights: list[dict[str, Any]] = []
     for key, current in current_segments.items():
         channel, category, title_bucket = key
-        if channel.lower() != "organic search":
+        channel_key = _channel_key(channel)
+        if channel.lower() != "organic search" and channel_key is None:
             continue
         previous = previous_segments.get(key)
         if previous is None or previous["sessions"] < MIN_SEGMENT_SESSIONS:
             continue
         sessions_change = _percent_change(current["sessions"], previous["sessions"])
-        if sessions_change is None or sessions_change > Decimal("-0.12"):
+        threshold = CHANNEL_RULES[channel_key]["drop_threshold"] if channel_key else Decimal("-0.12")
+        if sessions_change is None or sessions_change > threshold:
             continue
 
         search_segment = current_search_segments.get(category)
@@ -457,6 +742,26 @@ def _generate_operational_google_insights(
         current_engagement = _ratio(current["engagement_rate_weight"], current["sessions"])
         previous_engagement = _ratio(previous["engagement_rate_weight"], previous["sessions"])
         engagement_change = _percent_change(current_engagement, previous_engagement)
+        if channel_key:
+            rule = CHANNEL_RULES[channel_key]
+            insights.append(
+                _insight(
+                    title=f"{rule['label']} decline on {category} pages with {title_bucket.replace('_', ' ')}",
+                    description=(
+                        f"{rule['label']} sessions are down {_pct(abs(sessions_change))} on category '{category}' "
+                        f"for pages with {title_bucket.replace('_', ' ')}. Current period: {_int_decimal(current['sessions'])} sessions "
+                        f"vs {_int_decimal(previous['sessions'])} previously, {_int_decimal(current['pageviews'])} pageviews, "
+                        f"engagement rate {_pct(current_engagement)} ({_pct(engagement_change)} vs previous)."
+                    ),
+                    recommendation=_channel_segment_recommendation(current, sessions_change),
+                    priority="high" if sessions_change <= Decimal("-0.20") else "medium",
+                    category=f"{rule['category_prefix']}_{category}_{title_bucket}",
+                    location_id=location.id,
+                    generated_by="ga4_channel_operational",
+                )
+            )
+            continue
+
         description = (
             f"Organic Search sessions are down {_pct(abs(sessions_change))} on category '{category}' "
             f"for pages with {title_bucket.replace('_', ' ')}. Current period: {_int_decimal(current['sessions'])} sessions "
@@ -516,6 +821,7 @@ def _generate_operational_google_insights(
             )
         )
 
+    insights.extend(_generate_technical_page_insights(location, current_segments, current_search))
     return sorted(insights, key=lambda item: (item["priority"] != "high", item["title"]))[:12]
 
 

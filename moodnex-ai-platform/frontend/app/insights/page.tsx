@@ -92,6 +92,23 @@ function isGoogleAdsTopic(value: unknown) {
   ].some((keyword) => text.includes(keyword));
 }
 
+function isSocialTopic(value: unknown) {
+  const text = String(value ?? "").toLowerCase();
+  return ["social", "facebook", "instagram", "threads", "linkedin", "twitter", "x.com"].some((keyword) => text.includes(keyword));
+}
+
+function isDirectTopic(value: unknown) {
+  const text = String(value ?? "").toLowerCase();
+  return ["direct", "newsletter", "push", "utm"].some((keyword) => text.includes(keyword));
+}
+
+function isTechnicalSeoTopic(value: unknown) {
+  const text = String(value ?? "").toLowerCase();
+  return ["technical_seo", "hreflang", "canonical", "h1", "robots", "backlinks", "maillage", "meta description"].some((keyword) =>
+    text.includes(keyword)
+  );
+}
+
 function isSearchConsoleInsight(insight: Insight) {
   return [insight.title, insight.description, insight.recommendation, insight.category, insight.generated_by].some(isSearchConsoleTopic);
 }
@@ -112,10 +129,24 @@ function insightSource(insight: Insight) {
   if (isGoogleAdsInsight(insight)) {
     return "ads";
   }
-  if (isSearchConsoleInsight(insight)) {
+  if (isSearchConsoleInsight(insight) || isTechnicalSeoTopic(insight.category) || isTechnicalSeoTopic(insight.generated_by)) {
     return "search";
   }
+  if ([insight.title, insight.description, insight.recommendation, insight.category, insight.generated_by].some(isSocialTopic)) {
+    return "social";
+  }
+  if ([insight.title, insight.description, insight.recommendation, insight.category, insight.generated_by].some(isDirectTopic)) {
+    return "direct";
+  }
   return "analytics";
+}
+
+function sourceLabel(source: string) {
+  if (source === "ads") return "Google Ads";
+  if (source === "search") return "Search Console";
+  if (source === "social") return "Social";
+  if (source === "direct") return "Direct";
+  return "Analytics";
 }
 
 function keyValueEntries(record: Record<string, unknown>) {
@@ -137,7 +168,7 @@ function InsightQueueCard({
       <div className="premium-insight-card__top">
         <div>
           <span className={`source-chip source-chip--${source}`}>
-            {source === "ads" ? "Google Ads" : source === "search" ? "Search Console" : "Analytics"}
+            {sourceLabel(source)}
           </span>
           <h3>{insight.title}</h3>
         </div>

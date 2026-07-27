@@ -540,6 +540,16 @@ select:focus {
   color: #fde68a;
 }
 
+.source-chip--social {
+  background: rgba(14, 165, 233, 0.14);
+  color: #7dd3fc;
+}
+
+.source-chip--direct {
+  background: rgba(244, 114, 182, 0.14);
+  color: #f9a8d4;
+}
+
 .recommendation-grid,
 .premium-insight-list,
 .insight-source-column {
